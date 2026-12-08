@@ -97,14 +97,14 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(10))
         })
         val effectsCard = card()
-        gain = addSlider(effectsCard, "OUTPUT GAIN", 100, 500, 200, "%")
+        gain = addSlider(effectsCard, "OUTPUT GAIN", 100, 2000, 500, "%")
         reverb = addSlider(effectsCard, "ROOM REVERB", 0, 100, 0, "%")
         echo = addSlider(effectsCard, "ECHO", 0, 100, 0, "%")
         bass = addSlider(effectsCard, "BASS BOOST", 0, 100, 0, "%")
-        effectsCard.addView(label("AUTO LEVEL + COMPRESSOR + PEAK LIMITER", 12, mint, true).apply {
+        effectsCard.addView(label("AUTO LEVEL + STRONG COMPRESSION + -1 dBFS PEAK LIMITER", 12, mint, true).apply {
             setPadding(0, dp(16), 0, dp(2))
         })
-        effectsCard.addView(label("Gain and effects are applied to the exported recording.", 12, muted, false).apply {
+        effectsCard.addView(label("Mono WAV • loudness maximized safely • peaks capped at -1 dBFS.", 12, muted, false).apply {
             setPadding(0, dp(5), 0, 0)
         })
         content.addView(effectsCard, matchWrap().apply { bottomMargin = dp(22) })
@@ -256,9 +256,11 @@ class MainActivity : Activity() {
         var sumSquares = 0.0
         for (s in input) { val v = s / 32768.0; sumSquares += v * v }
         val rms = sqrt(sumSquares / input.size)
-        // Automatic makeup gain raises quiet mic recordings, while the user slider adds further gain.
-        val autoGain = if (rms > 0.0005) min(6.0, 0.14 / rms) else 1.0
+        // Strong automatic makeup gain for quiet speech plus a wide manual boost range.
+        // Final normalization maximizes usable peak without exceeding -1 dBFS.
+        val autoGain = if (rms > 0.0005) min(12.0, 0.18 / rms) else 1.0
         val manualGain = gainPercent / 100.0
+        val work = FloatArray(input.size)
         val out = ShortArray(input.size)
         val echoDelay = (sampleRate * 0.17).toInt()
         val reverbDelay1 = (sampleRate * 0.075).toInt()
@@ -272,10 +274,21 @@ class MainActivity : Activity() {
             if (i >= reverbDelay1) y += (input[i - reverbDelay1] / 32768.0) * rv * 0.30
             if (i >= reverbDelay2) y += (input[i - reverbDelay2] / 32768.0) * rv * 0.18
             y *= autoGain * manualGain
-            // Soft-knee compressor and hard safety ceiling prevent digital clipping.
+            // Soft-knee compressor (4:1 above threshold) controls loud syllables.
             val a = abs(y)
-            if (a > 0.62) y = (if (y < 0) -1.0 else 1.0) * (0.62 + (a - 0.62) * 0.28)
-            y = max(-0.96, min(0.96, y))
+            if (a > 0.22) {
+                val compressed = 0.22 + (a - 0.22) / 4.0
+                y = if (y < 0) -compressed else compressed
+            }
+            work[i] = y.toFloat()
+        }
+        // Peak-normalize the processed recording to -1 dBFS (0.891 full scale).
+        // This is a digital peak target, not an acoustic SPL measurement.
+        var peak = 0.0
+        for (v in work) peak = max(peak, abs(v.toDouble()))
+        val normalize = if (peak > 0.000001) min(100.0, 0.891 / peak) else 1.0
+        for (i in work.indices) {
+            val y = max(-0.891, min(0.891, work[i] * normalize))
             out[i] = (y * 32767.0).toInt().toShort()
         }
         return out
