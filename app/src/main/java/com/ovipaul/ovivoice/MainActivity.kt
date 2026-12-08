@@ -184,6 +184,7 @@ class MainActivity : Activity() {
         content.addView(libraryCard, matchWrap())
         scroll.addView(content)
         setContentView(scroll)
+        refreshLibrary()
     }
 
     private fun addSlider(parent: LinearLayout, title: String, minV: Int, maxV: Int, initial: Int, suffix: String): SeekBar {
