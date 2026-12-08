@@ -10,9 +10,12 @@ import android.graphics.drawable.GradientDrawable
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Environment
 import android.os.Process
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -41,6 +44,23 @@ class MainActivity : Activity() {
     private lateinit var bass: SeekBar
     private lateinit var lastFileLabel: TextView
     private var outputFile: File? = null
+    private var player: MediaPlayer? = null
+    private var playingFile: File? = null
+    private lateinit var libraryList: LinearLayout
+    private lateinit var playerStatus: TextView
+    private lateinit var playerSeek: SeekBar
+    private lateinit var playerButton: TextView
+    private val playerHandler = Handler(Looper.getMainLooper())
+    private val playerTicker = object : Runnable {
+        override fun run() {
+            val p = player ?: return
+            if (p.isPlaying) {
+                playerSeek.progress = p.currentPosition
+                playerStatus.text = (playingFile?.name ?: "PLAYING") + "  •  " + formatTime(p.currentPosition) + " / " + formatTime(p.duration)
+            }
+            playerHandler.postDelayed(this, 250)
+        }
+    }
 
     private val bg = Color.rgb(10, 14, 22)
     private val panel = Color.rgb(23, 31, 44)
@@ -124,7 +144,44 @@ class MainActivity : Activity() {
         exportCard.addView(label("Exports as mono WAV. Share to Messenger or WhatsApp. It may appear as an audio attachment rather than an in-app voice-note bubble.", 12, muted, false).apply {
             setPadding(0, dp(13), 0, 0)
         })
-        content.addView(exportCard, matchWrap())
+        content.addView(exportCard, matchWrap().apply { bottomMargin = dp(22) })
+
+        content.addView(label("MY AUDIO LIBRARY", 19, Color.WHITE, true).apply {
+            setPadding(0, 0, 0, dp(10))
+        })
+        val libraryCard = card()
+        playerStatus = label("Select a recording to play", 12, muted, false)
+        libraryCard.addView(playerStatus)
+        playerSeek = SeekBar(this).apply {
+            max = 1
+            progress = 0
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) {
+                    if (user) try { player?.seekTo(p) } catch (_: Exception) {}
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        libraryCard.addView(playerSeek, LinearLayout.LayoutParams(-1, dp(42)))
+        playerButton = actionButton("▶   PLAY", Color.rgb(38, 139, 119)).apply {
+            setOnClickListener {
+                val p = player
+                if (p?.isPlaying == true) {
+                    p.pause()
+                    text = "▶   RESUME"
+                } else if (p != null) {
+                    try { p.start(); text = "Ⅱ   PAUSE"; playerHandler.post(playerTicker) } catch (_: Exception) {}
+                }
+            }
+        }
+        libraryCard.addView(playerButton, LinearLayout.LayoutParams(-1, dp(48)))
+        libraryList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        libraryCard.addView(libraryList)
+        libraryCard.addView(label("Recordings stay saved in this app until you delete them. Storage is limited only by your phone's free space.", 12, muted, false).apply {
+            setPadding(0, dp(12), 0, 0)
+        })
+        content.addView(libraryCard, matchWrap())
         scroll.addView(content)
         setContentView(scroll)
     }
@@ -247,6 +304,7 @@ class MainActivity : Activity() {
                 recordButton.isEnabled = true
                 recordButton.text = "●   START RECORDING"
                 status.text = if (processed.isNotEmpty()) "PROCESSING COMPLETE ✓" else "NO AUDIO CAPTURED"
+                refreshLibrary()
             }
         }
     }
@@ -311,6 +369,117 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun audioDirectory(): File =
+        getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
+
+    private fun refreshLibrary() {
+        if (!::libraryList.isInitialized) return
+        libraryList.removeAllViews()
+        val files = audioDirectory().listFiles()
+            ?.filter { it.isFile && it.extension.equals("wav", true) }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+        if (files.isEmpty()) {
+            libraryList.addView(label("No saved recordings yet.", 13, muted, false).apply {
+                setPadding(0, dp(14), 0, dp(4))
+            })
+            return
+        }
+        files.forEach { file ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(12), 0, dp(8))
+            }
+            val info = label(file.nameWithoutExtension, 12, Color.WHITE, true)
+            row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+            val play = TextView(this).apply {
+                text = if (playingFile == file && player?.isPlaying == true) "Ⅱ" else "▶"
+                textSize = 18f
+                setTextColor(mint)
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                setOnClickListener { playFile(file) }
+            }
+            val delete = TextView(this).apply {
+                text = "✕"
+                textSize = 17f
+                setTextColor(Color.rgb(235, 100, 115))
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(8), dp(4), dp(8))
+                setOnClickListener {
+                    if (playingFile == file) stopPlayback()
+                    if (file.delete()) {
+                        if (outputFile == file) {
+                            outputFile = null
+                            shareButton.isEnabled = false
+                            shareButton.alpha = 0.45f
+                            lastFileLabel.text = "Recording deleted"
+                        }
+                        refreshLibrary()
+                    } else Toast.makeText(this@MainActivity, "Could not delete recording", Toast.LENGTH_SHORT).show()
+                }
+            }
+            row.addView(play)
+            row.addView(delete)
+            libraryList.addView(row)
+            libraryList.addView(View(this).apply { setBackgroundColor(Color.rgb(48, 58, 72)) },
+                LinearLayout.LayoutParams(-1, dp(1)))
+        }
+    }
+
+    private fun playFile(file: File) {
+        stopPlayback()
+        try {
+            val mp = MediaPlayer()
+            player = mp
+            playingFile = file
+            playerStatus.text = "LOADING " + file.name + "…"
+            mp.setDataSource(file.absolutePath)
+            mp.setOnPreparedListener { ready ->
+                ready.start()
+                playerButton.text = "Ⅱ   PAUSE"
+                playerSeek.max = max(1, ready.duration)
+                playerSeek.progress = 0
+                playerStatus.text = file.name + "  •  0:00 / " + formatTime(ready.duration)
+                playerHandler.removeCallbacks(playerTicker)
+                playerHandler.post(playerTicker)
+                refreshLibrary()
+            }
+            mp.setOnCompletionListener {
+                playerButton.text = "▶   PLAY"
+                playerSeek.progress = 0
+                playerStatus.text = "Finished • " + file.name
+                playerHandler.removeCallbacks(playerTicker)
+                refreshLibrary()
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                playerStatus.text = "Could not play this audio"
+                stopPlayback()
+                true
+            }
+            mp.prepareAsync()
+        } catch (e: Exception) {
+            playerStatus.text = "Playback error: " + (e.message ?: "unknown")
+            stopPlayback()
+        }
+    }
+
+    private fun stopPlayback() {
+        playerHandler.removeCallbacks(playerTicker)
+        try { player?.stop() } catch (_: Exception) {}
+        try { player?.release() } catch (_: Exception) {}
+        player = null
+        playingFile = null
+        if (::playerButton.isInitialized) playerButton.text = "▶   PLAY"
+        if (::playerSeek.isInitialized) playerSeek.progress = 0
+    }
+
+    private fun formatTime(milliseconds: Int): String {
+        val total = milliseconds.coerceAtLeast(0) / 1000
+        return "%d:%02d".format(total / 60, total % 60)
+    }
+
     private fun shareAudio() {
         val f = outputFile ?: return
         val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.provider", f)
@@ -324,6 +493,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         recording = false
+        stopPlayback()
         try { recorder?.stop() } catch (_: Exception) {}
         try { recorder?.release() } catch (_: Exception) {}
         recorder = null
