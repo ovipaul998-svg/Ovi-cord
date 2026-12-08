@@ -4,15 +4,19 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Bundle
 import android.os.Environment
 import android.os.Process
-import android.widget.*
-import android.graphics.Color
 import android.view.Gravity
+import android.view.View
+import android.widget.*
+import androidx.core.content.ContextCompat
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
@@ -21,6 +25,7 @@ import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 class MainActivity : Activity() {
     private val sampleRate = 44100
@@ -28,8 +33,8 @@ class MainActivity : Activity() {
     @Volatile private var recording = false
     private val samples = ArrayList<Short>()
     private lateinit var status: TextView
-    private lateinit var recordButton: Button
-    private lateinit var shareButton: Button
+    private lateinit var recordButton: TextView
+    private lateinit var shareButton: TextView
     private lateinit var gain: SeekBar
     private lateinit var reverb: SeekBar
     private lateinit var echo: SeekBar
@@ -37,117 +42,278 @@ class MainActivity : Activity() {
     private lateinit var lastFileLabel: TextView
     private var outputFile: File? = null
 
+    private val bg = Color.rgb(10, 14, 22)
+    private val panel = Color.rgb(23, 31, 44)
+    private val mint = Color.rgb(57, 214, 176)
+    private val muted = Color.rgb(155, 169, 190)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(11,15,23)
-        window.navigationBarColor = Color.rgb(11,15,23)
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        window.decorView.systemUiVisibility = 0
         buildUi()
     }
 
-    private fun buildUi() {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(22,20,22,18); setBackgroundColor(Color.rgb(11,15,23)) }
-        val scroll = ScrollView(this)
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val brand = TextView(this).apply { text = "OVI VOICE"; textSize = 27f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0,12,0,2); typeface = android.graphics.Typeface.DEFAULT_BOLD }
-        content.addView(brand)
-        content.addView(label("VOICE STUDIO  •  MONO ENGINE", 12, Color.rgb(57,214,176), true))
-        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(18,18,18,18); setBackgroundColor(Color.rgb(25,33,47)) }
-        status = label("READY TO RECORD", 15, Color.rgb(190,202,220), true).apply { gravity = Gravity.CENTER; setPadding(0,10,0,18) }
-        panel.addView(status)
-        recordButton = Button(this).apply { text = "●  START RECORDING"; setTextColor(Color.WHITE); setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(190,55,76))); setOnClickListener { if (recording) stopRecording() else startRecording() } }
-        panel.addView(recordButton, LinearLayout.LayoutParams(-1,58))
-        content.addView(panel, LinearLayout.LayoutParams(-1,-2).apply { topMargin = 20; bottomMargin = 20 })
-        content.addView(label("VOICE EFFECTS", 17, Color.WHITE, true))
-        gain = addSlider(content, "OUTPUT GAIN", 0, 200, 125, "%")
-        reverb = addSlider(content, "ROOM REVERB", 0, 100, 55, "%")
-        echo = addSlider(content, "ECHO", 0, 100, 15, "%")
-        bass = addSlider(content, "BASS BOOST", 0, 100, 25, "%")
-        content.addView(label("Compressor + peak limiter: ALWAYS ON", 13, Color.rgb(57,214,176), true).apply { setPadding(0,16,0,12) })
-        content.addView(label("EXPORT", 17, Color.WHITE, true).apply { setPadding(0,18,0,8) })
-        lastFileLabel = label("No recording yet", 13, Color.LTGRAY, false)
-        content.addView(lastFileLabel)
-        shareButton = Button(this).apply { text = "SHARE AUDIO  ↗"; isEnabled = false; setOnClickListener { shareAudio() } }
-        content.addView(shareButton, LinearLayout.LayoutParams(-1,54).apply { topMargin = 10 })
-        content.addView(label("Exports as mono WAV. Share the file to Messenger or WhatsApp. It may appear as an audio attachment rather than an in-app voice-note bubble.", 12, Color.rgb(145,158,179), false).apply { setPadding(0,14,0,12) })
-        scroll.addView(content); root.addView(scroll); setContentView(root)
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(18), dp(17), dp(18), dp(17))
+        background = rounded(panel, 16)
     }
 
-    private fun label(text: String, size: Int, color: Int, bold: Boolean) = TextView(this).apply { this.text=text; textSize=size.toFloat(); setTextColor(color); if (bold) typeface=android.graphics.Typeface.DEFAULT_BOLD }
+    private fun buildUi() {
+        val scroll = ScrollView(this).apply { fillViewport = true; clipToPadding = false }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(18), dp(28))
+            setBackgroundColor(bg)
+        }
+        val brand = TextView(this).apply {
+            text = "OVI VOICE"
+            textSize = 30f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setPadding(0, dp(10), 0, dp(2))
+        }
+        content.addView(brand)
+        content.addView(label("VOICE STUDIO  •  MONO ENGINE", 13, mint, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(20))
+        })
+
+        val recorderCard = card()
+        status = label("READY TO RECORD", 16, Color.rgb(210, 220, 235), true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, dp(15))
+        }
+        recorderCard.addView(status)
+        recordButton = actionButton("●   START RECORDING", Color.rgb(190, 55, 76))
+        recordButton.setOnClickListener { if (recording) stopRecording() else startRecording() }
+        recorderCard.addView(recordButton, LinearLayout.LayoutParams(-1, dp(54)))
+        content.addView(recorderCard, matchWrap().apply { bottomMargin = dp(22) })
+
+        content.addView(label("VOICE EFFECTS", 19, Color.WHITE, true).apply {
+            setPadding(0, 0, 0, dp(10))
+        })
+        val effectsCard = card()
+        gain = addSlider(effectsCard, "OUTPUT GAIN", 100, 500, 200, "%")
+        reverb = addSlider(effectsCard, "ROOM REVERB", 0, 100, 0, "%")
+        echo = addSlider(effectsCard, "ECHO", 0, 100, 0, "%")
+        bass = addSlider(effectsCard, "BASS BOOST", 0, 100, 0, "%")
+        effectsCard.addView(label("AUTO LEVEL + COMPRESSOR + PEAK LIMITER", 12, mint, true).apply {
+            setPadding(0, dp(16), 0, dp(2))
+        })
+        effectsCard.addView(label("Gain and effects are applied to the exported recording.", 12, muted, false).apply {
+            setPadding(0, dp(5), 0, 0)
+        })
+        content.addView(effectsCard, matchWrap().apply { bottomMargin = dp(22) })
+
+        content.addView(label("EXPORT", 19, Color.WHITE, true).apply {
+            setPadding(0, 0, 0, dp(10))
+        })
+        val exportCard = card()
+        lastFileLabel = label("No recording yet", 14, muted, false)
+        exportCard.addView(lastFileLabel)
+        shareButton = actionButton("SHARE AUDIO  ↗", Color.rgb(38, 139, 119)).apply {
+            isEnabled = false
+            alpha = 0.45f
+            setOnClickListener { shareAudio() }
+        }
+        exportCard.addView(shareButton, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(14) })
+        exportCard.addView(label("Exports as mono WAV. Share to Messenger or WhatsApp. It may appear as an audio attachment rather than an in-app voice-note bubble.", 12, muted, false).apply {
+            setPadding(0, dp(13), 0, 0)
+        })
+        content.addView(exportCard, matchWrap())
+        scroll.addView(content)
+        setContentView(scroll)
+    }
 
     private fun addSlider(parent: LinearLayout, title: String, minV: Int, maxV: Int, initial: Int, suffix: String): SeekBar {
-        val row = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL; setPadding(0,12,0,0) }
-        val name = label(title, 13, Color.rgb(210,220,235), true)
-        val value = label("$initial$suffix", 13, Color.rgb(57,214,176), true).apply { gravity=Gravity.RIGHT }
-        row.addView(name, LinearLayout.LayoutParams(0,-2,1f)); row.addView(value, LinearLayout.LayoutParams(70,-2)); parent.addView(row)
-        val bar = SeekBar(this).apply { max=maxV-minV; progress=initial-minV; setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(s:SeekBar?, p:Int, user:Boolean) { value.text="${p+minV}$suffix" }; override fun onStartTrackingTouch(s:SeekBar?){}; override fun onStopTrackingTouch(s:SeekBar?){} }) }
-        parent.addView(bar); return bar
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(9), 0, 0)
+        }
+        val name = label(title, 13, Color.rgb(210, 220, 235), true)
+        val value = label("$initial$suffix", 14, mint, true).apply { gravity = Gravity.RIGHT }
+        row.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(value, LinearLayout.LayoutParams(dp(72), -2))
+        parent.addView(row)
+        val bar = SeekBar(this).apply {
+            max = maxV - minV
+            progress = initial - minV
+            thumbTintList = android.content.res.ColorStateList.valueOf(mint)
+            progressTintList = android.content.res.ColorStateList.valueOf(mint)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(65, 72, 85))
+            setPadding(dp(2), dp(4), dp(2), dp(4))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) { value.text = "${p + minV}$suffix" }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        parent.addView(bar, LinearLayout.LayoutParams(-1, dp(43)).apply { bottomMargin = dp(5) })
+        return bar
     }
 
+    private fun label(text: String, size: Int, color: Int, bold: Boolean) = TextView(this).apply {
+        this.text = text
+        textSize = size.toFloat()
+        setTextColor(color)
+        includeFontPadding = true
+        if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    }
+
+    private fun actionButton(textValue: String, color: Int) = TextView(this).apply {
+        text = textValue
+        textSize = 16f
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER
+        includeFontPadding = true
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        background = rounded(color, 10)
+        isClickable = true
+        isFocusable = true
+    }
+
+    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun matchWrap() = LinearLayout.LayoutParams(-1, -2)
+
     private fun startRecording() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 77); return }
-        val minBuffer = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        if (minBuffer <= 0) { status.text="MICROPHONE UNAVAILABLE"; return }
-        val ar = AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, max(minBuffer, sampleRate/2))
-        if (ar.state != AudioRecord.STATE_INITIALIZED) { status.text="MIC INIT FAILED"; ar.release(); return }
-        samples.clear(); recorder=ar; recording=true; ar.startRecording()
-        recordButton.text="■  STOP & PROCESS"; status.text="● RECORDING — SPEAK NOW"
-        thread {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-            val buffer=ShortArray(2048)
-            while(recording) { val n=ar.read(buffer,0,buffer.size); if(n>0) synchronized(samples) { for(i in 0 until n) samples.add(buffer[i]) } }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 77)
+            return
+        }
+        try {
+            val minBuffer = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            if (minBuffer <= 0) { status.text = "MICROPHONE UNAVAILABLE"; return }
+            val ar = AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, max(minBuffer, sampleRate))
+            if (ar.state != AudioRecord.STATE_INITIALIZED) {
+                status.text = "MIC INIT FAILED"
+                ar.release()
+                return
+            }
+            synchronized(samples) { samples.clear() }
+            recorder = ar
+            ar.startRecording()
+            recording = true
+            recordButton.text = "■   STOP & PROCESS"
+            status.text = "● RECORDING — SPEAK NOW"
+            thread {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+                val buffer = ShortArray(2048)
+                while (recording) {
+                    val n = ar.read(buffer, 0, buffer.size)
+                    if (n > 0) synchronized(samples) { for (i in 0 until n) samples.add(buffer[i]) }
+                    else if (n < 0) break
+                }
+            }
+        } catch (e: Exception) {
+            recording = false
+            status.text = "MIC ERROR: ${e.message ?: "CHECK PERMISSION"}"
+            try { recorder?.release() } catch (_: Exception) {}
+            recorder = null
         }
     }
 
     private fun stopRecording() {
-        recording=false
-        try { recorder?.stop(); recorder?.release() } catch (_:Exception) {}
-        recorder=null; recordButton.isEnabled=false; status.text="PROCESSING AUDIO…"
+        recording = false
+        val ar = recorder
+        recorder = null
+        try { ar?.stop() } catch (_: Exception) {}
+        try { ar?.release() } catch (_: Exception) {}
+        recordButton.isEnabled = false
+        status.text = "PROCESSING AUDIO…"
         thread {
-            val raw=synchronized(samples) { samples.toShortArray() }
-            val processed=process(raw, gain.progress, reverb.progress/100.0, echo.progress/100.0, bass.progress/100.0)
-            val dir=getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
-            val file=File(dir,"OVI_VOICE_${System.currentTimeMillis()}.wav")
-            writeWav(file,processed,sampleRate)
-            runOnUiThread { outputFile=file; lastFileLabel.text="Saved: ${file.name}\n${"%.1f".format(processed.size.toDouble()/sampleRate)} sec"; shareButton.isEnabled=true; recordButton.isEnabled=true; recordButton.text="●  START RECORDING"; status.text="PROCESSING COMPLETE ✓" }
+            val raw = synchronized(samples) { samples.toShortArray() }
+            val processed = process(raw, gain.progress + 100, reverb.progress / 100.0, echo.progress / 100.0, bass.progress / 100.0)
+            val dir = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
+            val file = File(dir, "OVI_VOICE_${System.currentTimeMillis()}.wav")
+            writeWav(file, processed, sampleRate)
+            runOnUiThread {
+                outputFile = file
+                lastFileLabel.text = if (processed.isEmpty()) "No audio captured. Check microphone permission and try again."
+                    else "Saved: ${file.name}\n${"%.1f".format(processed.size.toDouble() / sampleRate)} sec"
+                shareButton.isEnabled = processed.isNotEmpty()
+                shareButton.alpha = if (processed.isNotEmpty()) 1f else 0.45f
+                recordButton.isEnabled = true
+                recordButton.text = "●   START RECORDING"
+                status.text = if (processed.isNotEmpty()) "PROCESSING COMPLETE ✓" else "NO AUDIO CAPTURED"
+            }
         }
     }
 
     private fun process(input: ShortArray, gainPercent: Int, rv: Double, ec: Double, bassAmt: Double): ShortArray {
-        if(input.isEmpty()) return input
-        val out=ShortArray(input.size); val delay=(sampleRate*0.23).toInt(); val echoDelay=(sampleRate*0.16).toInt()
-        var low=0.0
-        for(i in input.indices) {
-            val x=input[i].toDouble()/32768.0
-            low += 0.055*(x-low)
-            var y=x + low*bassAmt*0.9
-            if(i>=echoDelay) y += out[i-echoDelay].toDouble()/32768.0*ec*0.38
-            if(i>=delay) y += out[i-delay].toDouble()/32768.0*rv*0.48
-            y *= gainPercent/100.0
-            val a=abs(y)
-            if(a>0.55) y=(if(y<0) -1 else 1)*(0.55+(a-0.55)*0.35)
-            y=max(-0.94,min(0.94,y))
-            out[i]=(y*32767).toInt().toShort()
+        if (input.isEmpty()) return input
+        var sumSquares = 0.0
+        for (s in input) { val v = s / 32768.0; sumSquares += v * v }
+        val rms = sqrt(sumSquares / input.size)
+        // Automatic makeup gain raises quiet mic recordings, while the user slider adds further gain.
+        val autoGain = if (rms > 0.0005) min(6.0, 0.14 / rms) else 1.0
+        val manualGain = gainPercent / 100.0
+        val out = ShortArray(input.size)
+        val echoDelay = (sampleRate * 0.17).toInt()
+        val reverbDelay1 = (sampleRate * 0.075).toInt()
+        val reverbDelay2 = (sampleRate * 0.115).toInt()
+        var low = 0.0
+        for (i in input.indices) {
+            val x = input[i].toDouble() / 32768.0
+            low += 0.055 * (x - low)
+            var y = x + low * bassAmt * 1.1
+            if (i >= echoDelay) y += (input[i - echoDelay] / 32768.0) * ec * 0.62
+            if (i >= reverbDelay1) y += (input[i - reverbDelay1] / 32768.0) * rv * 0.30
+            if (i >= reverbDelay2) y += (input[i - reverbDelay2] / 32768.0) * rv * 0.18
+            y *= autoGain * manualGain
+            // Soft-knee compressor and hard safety ceiling prevent digital clipping.
+            val a = abs(y)
+            if (a > 0.62) y = (if (y < 0) -1.0 else 1.0) * (0.62 + (a - 0.62) * 0.28)
+            y = max(-0.96, min(0.96, y))
+            out[i] = (y * 32767.0).toInt().toShort()
         }
         return out
     }
 
     private fun writeWav(file: File, data: ShortArray, rate: Int) {
-        val bytes=data.size*2
+        val bytes = data.size * 2
         FileOutputStream(file).use { s ->
-            val h=ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-            h.put("RIFF".toByteArray()); h.putInt(36+bytes); h.put("WAVE".toByteArray()); h.put("fmt ".toByteArray()); h.putInt(16); h.putShort(1); h.putShort(1); h.putInt(rate); h.putInt(rate*2); h.putShort(2); h.putShort(16); h.put("data".toByteArray()); h.putInt(bytes); s.write(h.array())
-            val b=ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN)
-            for(v in data) { if(b.remaining()<2){s.write(b.array(),0,b.position()); b.clear()}; b.putShort(v) }
-            if(b.position()>0)s.write(b.array(),0,b.position())
+            val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+            h.put("RIFF".toByteArray()); h.putInt(36 + bytes); h.put("WAVE".toByteArray())
+            h.put("fmt ".toByteArray()); h.putInt(16); h.putShort(1); h.putShort(1)
+            h.putInt(rate); h.putInt(rate * 2); h.putShort(2); h.putShort(16)
+            h.put("data".toByteArray()); h.putInt(bytes); s.write(h.array())
+            val b = ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN)
+            for (v in data) {
+                if (b.remaining() < 2) { s.write(b.array(), 0, b.position()); b.clear() }
+                b.putShort(v)
+            }
+            if (b.position() > 0) s.write(b.array(), 0, b.position())
         }
     }
 
     private fun shareAudio() {
-        val f=outputFile ?: return
-        val uri=androidx.core.content.FileProvider.getUriForFile(this, "$packageName.provider", f)
-        val intent=Intent(Intent.ACTION_SEND).apply { type="audio/wav"; putExtra(Intent.EXTRA_STREAM,uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        startActivity(Intent.createChooser(intent,"Share OVI VOICE recording"))
+        val f = outputFile ?: return
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.provider", f)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "audio/wav"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(intent, "Share OVI VOICE recording"))
     }
 
-    override fun onDestroy() { recording=false; try { recorder?.release() } catch (_:Exception) {}; super.onDestroy() }
+    override fun onDestroy() {
+        recording = false
+        try { recorder?.stop() } catch (_: Exception) {}
+        try { recorder?.release() } catch (_: Exception) {}
+        recorder = null
+        super.onDestroy()
+    }
 }
