@@ -420,7 +420,16 @@ class MainActivity : Activity() {
                     } else Toast.makeText(this@MainActivity, "Could not delete recording", Toast.LENGTH_SHORT).show()
                 }
             }
+            val share = TextView(this).apply {
+                text = "↗"
+                textSize = 18f
+                setTextColor(mint)
+                gravity = Gravity.CENTER
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setOnClickListener { shareFile(file) }
+            }
             row.addView(play)
+            row.addView(share)
             row.addView(delete)
             libraryList.addView(row)
             libraryList.addView(View(this).apply { setBackgroundColor(Color.rgb(48, 58, 72)) },
@@ -482,6 +491,11 @@ class MainActivity : Activity() {
 
     private fun shareAudio() {
         val f = outputFile ?: return
+        shareFile(f)
+    }
+
+    private fun shareFile(f: File) {
+        if (!f.exists()) return
         val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.provider", f)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "audio/wav"
