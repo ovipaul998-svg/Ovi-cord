@@ -121,10 +121,10 @@ class MainActivity : Activity() {
         reverb = addSlider(effectsCard, "ROOM REVERB", 0, 100, 0, "%")
         echo = addSlider(effectsCard, "ECHO", 0, 100, 0, "%")
         bass = addSlider(effectsCard, "BASS BOOST", 0, 100, 0, "%")
-        effectsCard.addView(label("AUTO LEVEL + STRONG COMPRESSION + -1 dBFS PEAK LIMITER", 12, mint, true).apply {
+        effectsCard.addView(label("LOUD VOICE NORMALIZATION + COMPRESSION + -1 dBFS LIMITER", 12, mint, true).apply {
             setPadding(0, dp(16), 0, dp(2))
         })
-        effectsCard.addView(label("Mono WAV • loudness maximized safely • peaks capped at -1 dBFS.", 12, muted, false).apply {
+        effectsCard.addView(label("Voice loudness target ≈ -14 dBFS RMS (program estimate); peaks capped at -1 dBFS. Not dB SPL.", 12, muted, false).apply {
             setPadding(0, dp(5), 0, 0)
         })
         content.addView(effectsCard, matchWrap().apply { bottomMargin = dp(22) })
@@ -141,7 +141,7 @@ class MainActivity : Activity() {
             setOnClickListener { shareAudio() }
         }
         exportCard.addView(shareButton, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(14) })
-        exportCard.addView(label("Exports as mono WAV. Share to Messenger or WhatsApp. It may appear as an audio attachment rather than an in-app voice-note bubble.", 12, muted, false).apply {
+        exportCard.addView(label("Share menu opens installed apps. Instagram may not accept standalone WAV audio; it generally needs a video for Stories or Reels.", 12, muted, false).apply {
             setPadding(0, dp(13), 0, 0)
         })
         content.addView(exportCard, matchWrap().apply { bottomMargin = dp(22) })
@@ -341,13 +341,33 @@ class MainActivity : Activity() {
             }
             work[i] = y.toFloat()
         }
-        // Peak-normalize the processed recording to -1 dBFS (0.891 full scale).
-        // This is a digital peak target, not an acoustic SPL measurement.
+        // Loudness normalization: raise average voice energy, not just the loudest peak.
+        // Measure active audio above -45 dBFS so leading/trailing silence is not amplified.
+        var activeSquares = 0.0
+        var activeCount = 0
+        for (v in work) {
+            val a = abs(v.toDouble())
+            if (a > 0.00562) {
+                activeSquares += v.toDouble() * v.toDouble()
+                activeCount++
+            }
+        }
+        val activeRms = if (activeCount > 0) sqrt(activeSquares / activeCount) else 0.0
+        // Approximate -14 dBFS RMS speech target; peak limiter remains at -1 dBFS.
+        // This is digital level, not acoustic dB SPL. Cap makeup gain to avoid runaway noise.
+        val loudnessGain = if (activeRms > 0.000001) min(8.0, 0.20 / activeRms) else 1.0
         var peak = 0.0
-        for (v in work) peak = max(peak, abs(v.toDouble()))
-        val normalize = if (peak > 0.000001) min(100.0, 0.891 / peak) else 1.0
+        for (v in work) peak = max(peak, abs(v.toDouble() * loudnessGain))
+        val peakGuard = if (peak > 0.891) 0.891 / peak else 1.0
         for (i in work.indices) {
-            val y = max(-0.891, min(0.891, work[i] * normalize))
+            var y = work[i].toDouble() * loudnessGain * peakGuard
+            // Smooth soft-knee peak control keeps loud syllables from hard clipping.
+            val a = abs(y)
+            if (a > 0.72) {
+                val limited = 0.72 + (a - 0.72) / (1.0 + (a - 0.72) * 8.0)
+                y = if (y < 0) -limited else limited
+            }
+            y = max(-0.891, min(0.891, y))
             out[i] = (y * 32767.0).toInt().toShort()
         }
         return out
@@ -499,7 +519,7 @@ class MainActivity : Activity() {
         if (!f.exists()) return
         val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.provider", f)
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "audio/wav"
+            type = "audio/*"
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
