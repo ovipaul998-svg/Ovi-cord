@@ -117,14 +117,14 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(10))
         })
         val effectsCard = card()
-        gain = addSlider(effectsCard, "OUTPUT GAIN", 100, 2000, 500, "%")
+        gain = addSlider(effectsCard, "OVI CORD-STYLE MIC BOOST", 100, 5000, 1200, "%")
         reverb = addSlider(effectsCard, "ROOM REVERB", 0, 100, 0, "%")
         echo = addSlider(effectsCard, "ECHO", 0, 100, 0, "%")
         bass = addSlider(effectsCard, "BASS BOOST", 0, 100, 0, "%")
-        effectsCard.addView(label("LOUD VOICE NORMALIZATION + COMPRESSION + -1 dBFS LIMITER", 12, mint, true).apply {
+        effectsCard.addView(label("EXTREME VOICE BOOST + 8:1 COMPRESSION + SOFT LIMITER", 12, mint, true).apply {
             setPadding(0, dp(16), 0, dp(2))
         })
-        effectsCard.addView(label("Voice loudness target ≈ -14 dBFS RMS (program estimate); peaks capped at -1 dBFS. Not dB SPL.", 12, muted, false).apply {
+        effectsCard.addView(label("Aggressive voice profile targets ≈ -10 dBFS RMS when headroom allows; peaks capped near -1 dBFS. Digital level, not dB SPL.", 12, muted, false).apply {
             setPadding(0, dp(5), 0, 0)
         })
         content.addView(effectsCard, matchWrap().apply { bottomMargin = dp(22) })
@@ -333,12 +333,15 @@ class MainActivity : Activity() {
             if (i >= reverbDelay1) y += (input[i - reverbDelay1] / 32768.0) * rv * 0.30
             if (i >= reverbDelay2) y += (input[i - reverbDelay2] / 32768.0) * rv * 0.18
             y *= autoGain * manualGain
-            // Soft-knee compressor (4:1 above threshold) controls loud syllables.
+            // OVI CORD-style aggressive voice compression reduces crest factor
+            // before makeup gain instead of relying on uncontrolled clipping.
             val a = abs(y)
-            if (a > 0.22) {
-                val compressed = 0.22 + (a - 0.22) / 4.0
+            if (a > 0.10) {
+                val compressed = 0.10 + (a - 0.10) / 8.0
                 y = if (y < 0) -compressed else compressed
             }
+            // Gentle saturation rounds transients while preserving speech clarity.
+            y = kotlin.math.tanh(y * 2.2) / kotlin.math.tanh(2.2)
             work[i] = y.toFloat()
         }
         // Loudness normalization: raise average voice energy, not just the loudest peak.
@@ -353,9 +356,9 @@ class MainActivity : Activity() {
             }
         }
         val activeRms = if (activeCount > 0) sqrt(activeSquares / activeCount) else 0.0
-        // Approximate -14 dBFS RMS speech target; peak limiter remains at -1 dBFS.
-        // This is digital level, not acoustic dB SPL. Cap makeup gain to avoid runaway noise.
-        val loudnessGain = if (activeRms > 0.000001) min(8.0, 0.20 / activeRms) else 1.0
+        // Aggressive OVI CORD-inspired average-level target. This is dBFS,
+        // not acoustic dB SPL. Cap makeup gain to avoid amplifying room noise endlessly.
+        val loudnessGain = if (activeRms > 0.000001) min(24.0, 0.316 / activeRms) else 1.0
         var peak = 0.0
         for (v in work) peak = max(peak, abs(v.toDouble() * loudnessGain))
         val peakGuard = if (peak > 0.891) 0.891 / peak else 1.0
